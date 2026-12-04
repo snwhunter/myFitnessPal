@@ -69,3 +69,12 @@ test('Steve and Jason get the default lifts and can override a specific date', (
   assert.equal(h.run("sessionsForDate('2026-12-16').length"), 0);
  }
 });
+
+test('Week 1 uses the source text until a session saves its own value', () => {
+ const h = harness();
+ const row = "template_item_id:'winter-soccer-lift-day-2-01'";
+ assert.equal(h.run(`weekOneValue({${row}})`), '(45,135,155) 185, 185, 195');
+ assert.equal(h.run(`weekOneValue({${row},notes:'Week 1: 205'})`), '205');
+ assert.equal(h.run(`weekOneValue({${row},notes:'Week 1: '})`), '');
+ assert.equal(h.run("weekOneValue({template_item_id:'winter-soccer-lift-day-3-01'})"), '');
+});
