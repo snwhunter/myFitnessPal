@@ -56,13 +56,16 @@ test('date changes deduplicate reads and ignore out-of-order responses',async()=
  h.requests.at(-1).resolve({...dashboard,sessions:[]});await Promise.all([a,b]);
 });
 
-test('Steve and Jason can choose any lift on Tuesdays and Thursdays', () => {
+test('Steve and Jason get the default lifts and can override a specific date', () => {
  for (const user of ['steve', 'jason']) {
   const h = harness(undefined, false, user);
-  for (const date of ['2026-12-08', '2026-12-10']) {
+  for (const [date, day] of [['2026-12-08', 1], ['2026-12-10', 2], ['2026-12-12', 3]]) {
    assert.equal(h.run(`sessionsForDate('${date}').map(slot => slot.templateId).join(',')`),
-    'winter-soccer-lift-day-1,winter-soccer-lift-day-2,winter-soccer-lift-day-3');
+    `winter-soccer-lift-day-${day}`);
   }
   assert.equal(h.run("sessionsForDate('2026-12-09').length"), 0);
+  h.values.set(`myfitnesspal:lift-override:${user}:2026-12-09`, 'winter-soccer-lift-day-3');
+  assert.equal(h.run("sessionsForDate('2026-12-09')[0].templateId"), 'winter-soccer-lift-day-3');
+  assert.equal(h.run("sessionsForDate('2026-12-16').length"), 0);
  }
 });
