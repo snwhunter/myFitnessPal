@@ -414,35 +414,81 @@ function itemImages(item) {
     .map(step => ({src: step.image_url, alt: `${item.title} illustration`}));
 }
 
-const WEEK_ONE_PREFIX = 'Week 1: ';
-const WEEK_ONE_DEFAULTS = {
-  "winter-soccer-lift-day-1-01": "(45,95) 125",
-  "winter-soccer-lift-day-1-02": "40",
-  "winter-soccer-lift-day-1-03": "40s",
-  "winter-soccer-lift-day-1-04": "45",
-  "winter-soccer-lift-day-1-05": "4",
-  "winter-soccer-lift-day-1-06": "25",
-  "winter-soccer-lift-day-1-07": "62",
-  "winter-soccer-lift-day-1-08": "30+deficit",
-  "winter-soccer-lift-day-2-01": "(45,135,155) 185, 185, 195",
-  "winter-soccer-lift-day-2-02": "40",
-  "winter-soccer-lift-day-2-03": "bw, 10, 15",
-  "winter-soccer-lift-day-2-04": "45",
-  "winter-soccer-lift-day-2-05": "bw, 20in",
-  "winter-soccer-lift-day-2-06": "blue",
-  "winter-soccer-lift-day-2-07": "15sec"
-};
+function effectiveMod(plan, itemId, week) {
+  return plan.personalWeeks[week]?.[itemId] ?? plan.personalDefaults[itemId] ??
+    plan.sharedWeeks[week]?.[itemId] ?? plan.defaults[itemId] ?? '';
+}
 
-function weekOneValue(item) {
-  const notes = String(item.notes ?? '');
-  return notes.startsWith(WEEK_ONE_PREFIX)
-    ? notes.slice(WEEK_ONE_PREFIX.length)
-    : WEEK_ONE_DEFAULTS[item.template_item_id] ?? '';
+async function setupWorkoutMods(session) {
+  const list = $('list');
+  const week = $('modsWeek');
+  const scope = $('modsScope');
+  const status = $('modsStatus');
+  const inputs = Array.from(list.querySelectorAll('.mods-input'));
+  const active = () => selectedSession?.session_id === session.session_id &&
+    !$('workout').hidden && inputs[0]?.isConnected;
+  week.value = '1';
+  scope.value = 'personalWeeks';
+  status.textContent = 'Loading mods…';
+  let plan;
+  let saving = false;
+
+  const update = () => {
+    if (!active()) return;
+    for (const input of inputs) {
+      const itemId = input.dataset.item;
+      const layered = scope.value.endsWith('Weeks') ? plan?.[scope.value]?.[week.value] : plan?.[scope.value];
+      input.value = layered?.[itemId] ?? '';
+      input.placeholder = plan ? effectiveMod(plan, itemId, week.value) : '';
+      input.disabled = !plan || saving;
+      input.closest('label').querySelector('.mods-inherited').textContent =
+        plan && !input.value && input.placeholder ? `Inherited: ${input.placeholder}` : '';
+    }
+    week.disabled = scope.disabled = !plan || saving;
+  };
+
+  week.onchange = scope.onchange = update;
+  update();
+  try {
+    plan = await apiGet('workoutMods', {user, template_id: session.template_id});
+    if (!active()) return;
+    status.textContent = '';
+    update();
+  } catch (error) {
+    if (active()) status.textContent = `Could not load mods: ${error.message}`;
+    return;
+  }
+
+  for (const input of inputs) {
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') input.blur();
+    });
+    input.addEventListener('change', async () => {
+      if (saving || !active()) return;
+      const value = input.value.trim();
+      const change = {user, template_id: session.template_id, item_id: input.dataset.item,
+        scope: scope.value, week: Number(week.value), value};
+      saving = true;
+      update();
+      input.value = value;
+      status.textContent = 'Saving mod…';
+      try {
+        plan = await apiPost('saveWorkoutMod', change);
+        if (active()) status.textContent = value ? 'Mod saved.' : 'Override removed.';
+      } catch (error) {
+        if (active()) status.textContent = `Could not save mod: ${error.message}`;
+      } finally {
+        saving = false;
+        update();
+      }
+    });
+  }
 }
 
 function renderWorkout() {
   const items = selectedSession.items || [];
-  const complete = countCompleted(selectedSession);
+  const showMods = isLiftProfile();
+  $('modsEditor').hidden = !showMods;
 
   $('dashboard').hidden = true;
   $('workout').hidden = false;
@@ -478,48 +524,19 @@ function renderWorkout() {
             ${exercise.category === 'oral hygiene' ? '<p class="source-label">Brushing guidance: <a href="https://www.mouthhealthy.org/all-topics-a-z/brushing-your-teeth" target="_blank" rel="noopener">American Dental Association</a></p>' : `<p class="source-label">${isLiftProfile() ? 'From Winter Soccer Lift' : 'From Andrew’s exercise sheet'}</p>`}
           </div>
         </details>
-        ${isLiftProfile() ? `<label class="week-one-field">
-          <span>Week 1<span class="sr-only"> for ${esc(item.title)}</span></span>
-          <input class="week-one-input" type="text" maxlength="200" value="${esc(weekOneValue(item))}" autocomplete="off">
+        ${showMods ? `<label class="mods-field">
+          <span>Mods<span class="sr-only"> for ${esc(item.title)}</span></span>
+          <input class="mods-input" data-item="${esc(item.template_item_id)}" type="text" maxlength="200" autocomplete="off" disabled>
+          <small class="mods-inherited"></small>
         </label>` : ''}
       </div>
     </section>`;
   }).join('');
 
-  $('list').querySelectorAll('.week-one-input').forEach(input => {
-    input.addEventListener('keydown', event => {
-      if (event.key === 'Enter') input.blur();
-    });
-    input.addEventListener('change', async () => {
-      const row = input.closest('.item');
-      const checkbox = row.querySelector('.check');
-      const session = selectedSession;
-      const item = session.items.find(record => record.session_item_id === row.dataset.id);
-      const value = input.value.trim();
-      input.disabled = checkbox.disabled = true;
-      try {
-        const updated = await apiPost('checkItem', {
-          session_item_id: row.dataset.id,
-          completed: checkbox.checked,
-          notes: WEEK_ONE_PREFIX + value
-        });
-        if (selectedSession?.session_id === session.session_id) selectedSession = updated;
-        input.value = value;
-      } catch (error) {
-        input.value = weekOneValue(item);
-        $('message').hidden = false;
-        $('message').textContent = `Could not save Week 1: ${error.message}`;
-      } finally {
-        input.disabled = checkbox.disabled = false;
-      }
-    });
-  });
-
+  if (showMods) void setupWorkoutMods(selectedSession);
   $('list').querySelectorAll('.check').forEach(input => input.addEventListener('change', async () => {
     const row = input.closest('.item');
-    const weekOne = row.querySelector('.week-one-input');
     input.disabled = true;
-    if (weekOne) weekOne.disabled = true;
     try {
       selectedSession = await apiPost('checkItem', {
         session_item_id: row.dataset.id,
@@ -537,7 +554,6 @@ function renderWorkout() {
       $('message').textContent = error.message;
     } finally {
       input.disabled = false;
-      if (weekOne) weekOne.disabled = false;
     }
   }));
 
@@ -579,7 +595,7 @@ async function openSession(slot) {
         renderWorkout();
         $('message').hidden = false;
         $('message').textContent = 'Showing saved exercises · Checking latest progress…';
-        $('list').querySelectorAll('input').forEach(input => input.disabled = true);
+        $('list').querySelectorAll('.check').forEach(input => input.disabled = true);
       }
       await loadDashboard(selectedDate);
       updateDashboardNotice('Up to date');
@@ -592,7 +608,7 @@ async function openSession(slot) {
     if (selectedSession.status === 'scheduled') {
       // Show exercise details while the start event is saved.
       $('backButton').disabled = true;
-      $('list').querySelectorAll('input').forEach(input => input.disabled = true);
+      $('list').querySelectorAll('.check').forEach(input => input.disabled = true);
       $('saveNotice').textContent = 'Starting session…';
       selectedSession = await apiPost('startSession', {session_id: selectedSession.session_id});
       refreshChecklist();
@@ -607,7 +623,7 @@ async function openSession(slot) {
     openingSession = false;
     $('backButton').disabled = false;
   }
-  $('list').querySelectorAll('input').forEach(input => input.disabled = false);
+  $('list').querySelectorAll('.check').forEach(input => input.disabled = false);
 }
 
 async function showDashboard() {

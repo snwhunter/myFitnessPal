@@ -70,11 +70,15 @@ test('Steve and Jason get the default lifts and can override a specific date', (
  }
 });
 
-test('Week 1 uses the source text until a session saves its own value', () => {
+
+test('Mods resolve personal week, personal default, shared week, then workout default', () => {
  const h = harness();
- const row = "template_item_id:'winter-soccer-lift-day-2-01'";
- assert.equal(h.run(`weekOneValue({${row}})`), '(45,135,155) 185, 185, 195');
- assert.equal(h.run(`weekOneValue({${row},notes:'Week 1: 205'})`), '205');
- assert.equal(h.run(`weekOneValue({${row},notes:'Week 1: '})`), '');
- assert.equal(h.run("weekOneValue({template_item_id:'winter-soccer-lift-day-3-01'})"), '');
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{lift:'mine'},personalWeeks:{1:{lift:'this week'}}},'lift',1)`), 'this week');
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{lift:'mine'},personalWeeks:{}},'lift',1)`), 'mine');
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{},personalWeeks:{}},'lift',1)`), 'shared');
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{},personalWeeks:{}},'lift',2)`), 'base');
 });

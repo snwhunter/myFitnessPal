@@ -30,8 +30,9 @@ function harness(sessionCount=7) {
  const sheets={};
  for(const [name,rows] of Object.entries(tables)) {
   sheets[name]={
-   getLastRow:()=>rows.length,getLastColumn:()=>rows[0].length,
+   getLastRow:()=>rows.length,getLastColumn:()=>rows[0].length,getMaxColumns:()=>12,
    getRange:(r,c,n=1,m=1)=>({
+    setValue:value=>{writes.push({name,r,c,n,m});rows[r-1][c-1]=value},
     getValues:()=>{reads[name]=(reads[name]||0)+1;return Array.from({length:n},(_,i)=>Array.from({length:m},(_,j)=>rows[r+i-1]?.[c+j-1]??''))},
     setValues:values=>{writes.push({name,r,c,n,m});values.forEach((row,i)=>row.forEach((value,j)=>{rows[r+i-1]||=[];rows[r+i-1][c+j-1]=value}))}
    }),
@@ -82,4 +83,23 @@ test('existing extra sessions remain intact and start/completion state survives 
  assert.equal(h.post('startSession',{session_id:'S1'}).data.status,'in_progress');
  assert.equal(h.post('completeSession',{session_id:'S1'}).data.status,'completed');
  assert.equal(h.get('dashboard').data.sessions[0].status,'completed');
+});
+
+test('workout mods seed, save, isolate profiles, and reset in one template cell', () => {
+ const h=harness(0);
+ const template_id='winter-soccer-lift-day-1';
+ const item_id=template_id+'-01';
+ h.tables.Users.push(['USR-0002','steve','Steve',true],['USR-0003','jason','Jason',true]);
+ h.tables.WorkoutTemplates.push([template_id,'Winter Soccer Lift',1,true]);
+ h.tables.WorkoutTemplateItems.push([item_id,template_id,'E1',1,'Hang Cleans','5 x 3']);
+ const request={user:'steve',template_id,item_id,scope:'personalWeeks',week:1};
+ assert.equal(h.get('workoutMods',request).data.sharedWeeks[1][item_id],'(45,95) 125');
+ assert.equal(h.post('saveWorkoutMod',{...request,value:'105'}).ok,true);
+ assert.equal(h.tables.WorkoutTemplates[0][4],'mods_json');
+ assert.equal(h.get('workoutMods',request).data.personalWeeks[1][item_id],'105');
+ assert.deepEqual(h.get('workoutMods',{...request,user:'jason'}).data.personalWeeks,{});
+ assert.equal(h.get('template',request).data.template.mods_json,undefined);
+ assert.equal(h.tables.SessionItems.length,2);
+ assert.equal(h.post('saveWorkoutMod',{...request,value:''}).ok,true);
+ assert.deepEqual(h.get('workoutMods',request).data.personalWeeks,{});
 });
