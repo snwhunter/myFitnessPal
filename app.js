@@ -1,7 +1,7 @@
 import {dateKey, parseDate, shiftDate} from './workout-state.js';
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbzSdpqyiye1J69SupLr3uNe4OUv9CyDpaHzht3Qw2Gyf9a258zobes-K5wXG9bHwQCJ/exec';
-const APP_VERSION = '0.3.5';
+const APP_VERSION = '0.3.6';
 
 const DEFAULT_TEMPLATE_ID = 'andrew-ankle-rehab';
 const DAILY_SESSIONS = [
@@ -10,10 +10,25 @@ const DAILY_SESSIONS = [
   {templateId: 'andrew-teeth-morning', number: 1, title: 'Morning teeth brushing', workout: '2 minutes · Morning', items: 1},
   {templateId: 'andrew-teeth-evening', number: 1, title: 'Evening teeth brushing', workout: '2 minutes · Before bed', items: 1}
 ];
-function dailySessions() {
+const LIFT_SESSIONS = [8, 7, 10].map((items, index) => ({
+  templateId: `winter-soccer-lift-day-${index + 1}`,
+  number: 1,
+  title: `Winter Soccer Lift · Day ${index + 1}`,
+  workout: 'Strength training',
+  items
+}));
+
+function isLiftProfile() {
+  return user === 'steve' || user === 'jason';
+}
+
+function sessionsForDate(date) {
+  if (isLiftProfile()) {
+    const weekday = parseDate(date)?.getDay();
+    return weekday === 2 || weekday === 4 ? LIFT_SESSIONS : [];
+  }
   return userData?.user_id === 'USR-0001' || user === 'andrew.hunter' ? DAILY_SESSIONS : DAILY_SESSIONS.slice(0, 2);
 }
-function dailyItemTarget() { return dailySessions().reduce((sum, slot) => sum + slot.items, 0); }
 
 const params = new URLSearchParams(location.search);
 const user = (params.get('user') || '').trim().toLowerCase();
@@ -92,12 +107,20 @@ function renderTodayMetrics(data) {
   const complete = sessions.filter(sessionDone).length;
   const total = sessions.reduce((sum, session) => sum + (session.items?.length || 0), 0);
   const checked = sessions.reduce((sum, session) => sum + countCompleted(session), 0);
-  $('todaySessions').textContent = `${complete} / ${dailySessions().length}`;
-  $('todayExercises').textContent = `${checked} / ${Math.max(total, dailyItemTarget())}`;
+  const today = dateKey();
+  const options = sessionsForDate(today);
+  const target = isLiftProfile() ? Math.max(sessions.length, Number(options.length > 0)) : options.length;
+  const itemTarget = isLiftProfile() ? total : options.reduce((sum, slot) => sum + slot.items, 0);
+  $('todaySessions').textContent = `${complete} / ${target}`;
+  $('todayExercises').textContent = isLiftProfile() && !total && target ? '—' : `${checked} / ${Math.max(total, itemTarget)}`;
   if (savedHistory) {
-    const dates = new Set(Array.from({length: 7}, (_, i) => shiftDate(dateKey(), -i)));
-    const count = savedHistory.sessions.filter(session => dates.has(String(session.session_date).slice(0, 10)) && sessionDone(session)).length;
-    $('weekSessions').textContent = `${count} / ${7 * dailySessions().length}`;
+    const dates = Array.from({length: 7}, (_, i) => shiftDate(today, -i));
+    const planned = dates.reduce((sum, date) => {
+      const count = sessionsForDate(date).length;
+      return sum + (isLiftProfile() ? Number(count > 0) : count);
+    }, 0);
+    const count = savedHistory.sessions.filter(session => dates.includes(String(session.session_date).slice(0, 10)) && sessionDone(session)).length;
+    $('weekSessions').textContent = `${count} / ${Math.max(planned, count)}`;
   }
 }
 
@@ -215,7 +238,7 @@ function sessionsForSelectedDate() {
 }
 
 function sessionForSlot(slot) {
-  const definition = dailySessions()[slot - 1];
+  const definition = sessionsForDate(selectedDate)[slot - 1];
   if (!definition) return null;
   return sessionsForSelectedDate().filter(session => session.template_id === definition.templateId)[definition.number - 1] || null;
 }
@@ -255,34 +278,12 @@ async function refreshMetrics() {
     historyRequest = null;
     throw error;
   });
-  // Attach a handler immediately while today's data loads.
   const historyResult = allRequest.then(data => {
     if (version === metricsVersion) { savedHistory = data; persistDashboardCache(); }
-    return {data};
-  }, error => ({error}));
+  }, () => {});
   const todayData = selectedDate === today ? dashboardData : await apiGet('dashboard', {user, date: today});
-  const todaySessions = todayData.sessions || [];
-  const totalExercises = todaySessions.reduce((sum, session) => sum + (session.items?.length || 0), 0);
-  const completedExercises = todaySessions.reduce((sum, session) => sum + countCompleted(session), 0);
-  const completedSessions = todaySessions.filter(sessionDone).length;
-
-  let weekCompleted = 0;
-  try {
-    const result = await historyResult;
-    if (result.error) throw result.error;
-    const all = result.data;
-    const weekDates = new Set(Array.from({length: 7}, (_, i) => shiftDate(today, -i)));
-    weekCompleted = (all.sessions || []).filter(session =>
-      weekDates.has(String(session.session_date).slice(0, 10)) && session.status === 'completed'
-    ).length;
-  } catch {
-    weekCompleted = completedSessions;
-  }
-
-  if (version !== metricsVersion) return;
-  $('todaySessions').textContent = `${completedSessions} / ${dailySessions().length}`;
-  $('todayExercises').textContent = `${completedExercises} / ${Math.max(totalExercises, dailyItemTarget())}`;
-  $('weekSessions').textContent = `${weekCompleted} / ${7 * dailySessions().length}`;
+  await historyResult;
+  if (version === metricsVersion) renderTodayMetrics(todayData);
 }
 
 async function renderDashboard({refresh = true} = {}) {
@@ -308,7 +309,7 @@ async function renderDashboard({refresh = true} = {}) {
     if (selected) $('dateRoller').scrollLeft = selected.offsetLeft - ($('dateRoller').clientWidth - selected.clientWidth) / 2;
   });
 
-  $('sessions').innerHTML = dailySessions().map((definition, i) => {
+  $('sessions').innerHTML = sessionsForDate(selectedDate).map((definition, i) => {
     const slot = i + 1;
     const session = sessionForSlot(slot);
     const count = countCompleted(session);
@@ -318,6 +319,9 @@ async function renderDashboard({refresh = true} = {}) {
     return `<button class="session-card ${done ? 'complete' : ''}" data-session="${slot}"><span class="session-icon" aria-hidden="true">${done ? '✓' : '›'}</span><span class="session-copy"><strong>${esc(definition.title)}</strong><span>${esc(definition.workout)} · ${count} / ${total} complete</span></span><span class="session-status">${status}</span></button>`;
   }).join('');
 
+  if (isLiftProfile() && !sessionsForDate(selectedDate).length) {
+    $('sessions').innerHTML = '<p class="muted">Workouts are available Tuesdays and Thursdays.</p>';
+  }
   $('sessions').querySelectorAll('button').forEach(button =>
     button.addEventListener('click', () => openSession(Number(button.dataset.session)))
   );
@@ -346,7 +350,7 @@ async function chooseDate(date) {
 }
 
 async function ensureSession(slot) {
-  const definition = dailySessions()[slot - 1];
+  const definition = sessionsForDate(selectedDate)[slot - 1];
   if (!definition) throw new Error('Unknown session');
   const matching = () => sessionsForSelectedDate().filter(session => session.template_id === definition.templateId);
   while (matching().length < definition.number) {
@@ -389,7 +393,7 @@ function renderWorkout() {
 
   $('dashboard').hidden = true;
   $('workout').hidden = false;
-  const definition = dailySessions()[selectedSessionNumber - 1];
+  const definition = sessionsForDate(selectedDate)[selectedSessionNumber - 1];
   $('workoutTitle').textContent = selectedSession.template_id === DEFAULT_TEMPLATE_ID ? 'Andrew Ankle Rehab' : definition.title;
   $('sessionLabel').textContent = `${formatDate(selectedDate, {month:'short',day:'numeric',year:'numeric'})} · ${esc(definition.title)}`;
 
@@ -408,7 +412,7 @@ function renderWorkout() {
         </label>
         <details class="exercise">
           <summary>
-            ${item.thumbnail_url ? `<img class="thumb" src="${esc(item.thumbnail_url)}" alt="" loading="lazy">` : '<span class="thumb" aria-hidden="true">🦶</span>'}
+            ${item.thumbnail_url ? `<img class="thumb" src="${esc(item.thumbnail_url)}" alt="" loading="lazy">` : `<span class="thumb" aria-hidden="true">${isLiftProfile() ? '🏋' : '🦶'}</span>`}
             <span><span class="name">${esc(item.title)}</span><span class="meta">${esc(prescription)}</span></span>
             <span class="chev" aria-hidden="true">⌄</span>
           </summary>
@@ -418,7 +422,7 @@ function renderWorkout() {
             <ol class="steps">${steps.map(step => `<li>${esc(step.instruction)}</li>`).join('')}</ol>
             ${exercise.notes ? `<p>${esc(exercise.notes)}</p>` : ''}
             ${images.map(img => `<img class="detail-image" src="${esc(img.src)}" alt="${esc(img.alt)}" loading="lazy">`).join('')}
-            ${exercise.category === 'oral hygiene' ? '<p class="source-label">Brushing guidance: <a href="https://www.mouthhealthy.org/all-topics-a-z/brushing-your-teeth" target="_blank" rel="noopener">American Dental Association</a></p>' : '<p class="source-label">From Andrew’s exercise sheet</p>'}
+            ${exercise.category === 'oral hygiene' ? '<p class="source-label">Brushing guidance: <a href="https://www.mouthhealthy.org/all-topics-a-z/brushing-your-teeth" target="_blank" rel="noopener">American Dental Association</a></p>' : `<p class="source-label">${isLiftProfile() ? 'From Winter Soccer Lift' : 'From Andrew’s exercise sheet'}</p>`}
           </div>
         </details>
       </div>
@@ -535,14 +539,14 @@ async function showDashboard() {
 function setupUserHeading() {
   $('userName').textContent = userData.display_name;
   $('dashboardTitle').textContent = `${userData.display_name}’s workouts`;
-  document.querySelector('.pill').textContent = `Daily · ${dailySessions().length} sessions`;
+  document.querySelector('.pill').textContent = isLiftProfile() ? 'Tue · Thu' : `Daily · ${sessionsForDate(selectedDate).length} sessions`;
   document.title = `${userData.display_name} · myFitnessPal`;
   $('saveNotice').textContent = 'Progress is saved to the workout backend.';
 }
 
 async function load() {
   if (!user) {
-    $('message').innerHTML = 'Choose a user to view their dashboard. <a href="?user=andrew.hunter">Open Andrew’s dashboard</a>';
+    $('message').innerHTML = 'Choose a user to view their dashboard. <a href="?user=andrew.hunter">Andrew</a> · <a href="?user=steve">Steve</a> · <a href="?user=jason">Jason</a>';
     return;
   }
   selectedDate = parseDate(params.get('date')) ? params.get('date') : dateKey();
@@ -578,7 +582,7 @@ async function load() {
       await renderDashboard();
     }
     updateDashboardNotice('Up to date');
-    if (!selectedSessionNumber && Number.isInteger(deepSession) && deepSession >= 1 && deepSession <= dailySessions().length) {
+    if (!selectedSessionNumber && Number.isInteger(deepSession) && deepSession >= 1 && deepSession <= sessionsForDate(selectedDate).length) {
       await openSession(deepSession);
     }
   } catch (error) {
