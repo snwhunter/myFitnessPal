@@ -782,11 +782,17 @@ function apiWorkoutMods_(params, save) {
         typeof value !== 'string' || value.length > 200 ||
         !Number.isInteger(week) || week < 1 || week > 52) throw new Error('Invalid workout mod.');
     const personal = scope.startsWith('personal');
-    const table = personal ? (plan[scope][user.user_id] ||= {}) : plan[scope];
-    const layer = scope.endsWith('Weeks') ? (table[week] ||= {}) : table;
+    let table = plan[scope];
+    if (personal) {
+      if (!table[user.user_id]) table[user.user_id] = {};
+      table = table[user.user_id];
+    }
+    const weekly = scope.endsWith('Weeks');
+    if (weekly && !table[week]) table[week] = {};
+    const layer = weekly ? table[week] : table;
     if (value) layer[itemId] = value;
     else delete layer[itemId];
-    if (scope.endsWith('Weeks') && !Object.keys(layer).length) delete table[week];
+    if (weekly && !Object.keys(layer).length) delete table[week];
     const json = JSON.stringify(plan);
     if (json.length > 49000) throw new Error('This workout plan is too large for one spreadsheet cell.');
     const headers = getHeaders_(sheetName);
