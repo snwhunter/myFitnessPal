@@ -1,7 +1,7 @@
 import {dateKey, parseDate, shiftDate} from './workout-state.js';
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbzSdpqyiye1J69SupLr3uNe4OUv9CyDpaHzht3Qw2Gyf9a258zobes-K5wXG9bHwQCJ/exec';
-const APP_VERSION = '0.3.6';
+const APP_VERSION = '0.3.7';
 
 const DEFAULT_TEMPLATE_ID = 'andrew-ankle-rehab';
 const DAILY_SESSIONS = [
@@ -22,10 +22,31 @@ function isLiftProfile() {
   return user === 'steve' || user === 'jason';
 }
 
+const LIFT_DAY_DEFAULTS = {2: LIFT_SESSIONS[0], 4: LIFT_SESSIONS[1], 6: LIFT_SESSIONS[2]};
+
+function liftOverrideKey(date) {
+  return `myfitnesspal:lift-override:${user}:${date}`;
+}
+
+const liftOverrides = new Map();
+
+function liftOverride(date) {
+  if (liftOverrides.has(date)) return liftOverrides.get(date);
+  try {
+    return localStorage.getItem(liftOverrideKey(date));
+  } catch {
+    return null;
+  }
+}
+
 function sessionsForDate(date) {
   if (isLiftProfile()) {
     const weekday = parseDate(date)?.getDay();
-    return weekday === 2 || weekday === 4 ? LIFT_SESSIONS : [];
+    const override = liftOverride(date);
+    const scheduled = LIFT_SESSIONS.find(slot => slot.templateId === override) || LIFT_DAY_DEFAULTS[weekday];
+    const data = date === selectedDate ? dashboardData : savedDashboards[date]?.data;
+    const existing = new Set(data?.sessions?.map(session => session.template_id));
+    return LIFT_SESSIONS.filter(slot => slot === scheduled || existing.has(slot.templateId));
   }
   return userData?.user_id === 'USR-0001' || user === 'andrew.hunter' ? DAILY_SESSIONS : DAILY_SESSIONS.slice(0, 2);
 }
@@ -320,7 +341,11 @@ async function renderDashboard({refresh = true} = {}) {
   }).join('');
 
   if (isLiftProfile() && !sessionsForDate(selectedDate).length) {
-    $('sessions').innerHTML = '<p class="muted">Workouts are available Tuesdays and Thursdays.</p>';
+    $('sessions').innerHTML = '<p class="muted">No workout scheduled for this date.</p>';
+  }
+  $('liftSetup').hidden = !isLiftProfile();
+  if (isLiftProfile()) {
+    $('liftChoice').value = liftOverride(selectedDate) || '';
   }
   $('sessions').querySelectorAll('button').forEach(button =>
     button.addEventListener('click', () => openSession(Number(button.dataset.session)))
@@ -330,6 +355,8 @@ async function renderDashboard({refresh = true} = {}) {
 async function chooseDate(date) {
   if (!parseDate(date) || openingSession) return;
   selectedDate = date;
+  $('liftSetup').open = false;
+  $('liftSetupStatus').textContent = '';
   selectedSession = null;
   const cached = savedDashboards[date];
   dashboardData = cached?.data || {sessions: []};
@@ -539,7 +566,7 @@ async function showDashboard() {
 function setupUserHeading() {
   $('userName').textContent = userData.display_name;
   $('dashboardTitle').textContent = `${userData.display_name}’s workouts`;
-  document.querySelector('.pill').textContent = isLiftProfile() ? 'Tue · Thu' : `Daily · ${sessionsForDate(selectedDate).length} sessions`;
+  document.querySelector('.pill').textContent = isLiftProfile() ? 'Tue · Thu · Sat' : `Daily · ${sessionsForDate(selectedDate).length} sessions`;
   document.title = `${userData.display_name} · myFitnessPal`;
   $('saveNotice').textContent = 'Progress is saved to the workout backend.';
 }
@@ -558,6 +585,18 @@ async function load() {
   $('nextDate').addEventListener('click', () => chooseDate(shiftDate(selectedDate, 1)));
   $('datePicker').addEventListener('change', event => chooseDate(event.target.value));
   $('backButton').addEventListener('click', showDashboard);
+  $('liftChoice').addEventListener('change', async event => {
+    const choice = event.target.value;
+    liftOverrides.set(selectedDate, choice);
+    try {
+      if (choice) localStorage.setItem(liftOverrideKey(selectedDate), choice);
+      else localStorage.removeItem(liftOverrideKey(selectedDate));
+      $('liftSetupStatus').textContent = 'Saved on this device.';
+    } catch {
+      $('liftSetupStatus').textContent = 'Workout changed for this visit.';
+    }
+    await renderDashboard();
+  });
 
   if (cached) {
     userData = cached.data.user;
