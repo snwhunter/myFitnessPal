@@ -6,11 +6,11 @@ const source=fs.readFileSync(new URL('../app.js',import.meta.url),'utf8').replac
 const key='myfitnesspal:dashboard:v1:andrew.hunter';
 const session={session_id:'s1',session_date:'2026-10-06',template_id:'andrew-ankle-rehab',status:'in_progress',items:[{session_item_id:'i1',title:'Alphabet',completed:false}]};
 const dashboard={user:{user_id:'u1',display_name:'Andrew'},sessions:[session]};
-function harness(initial,storageDisabled=false) {
+function harness(initial,storageDisabled=false,user='andrew.hunter') {
  const values=new Map(initial===undefined?[]:[[key,typeof initial==='string'?initial:JSON.stringify(initial)]]);
  const nodes=new Map();const el=id=>{if(!nodes.has(id))nodes.set(id,{hidden:['dashboard','workout'].includes(id),textContent:'',innerHTML:'',value:'',style:{},parentElement:{setAttribute(){}},querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){}});return nodes.get(id)};
  const requests=[];
- const ctx=vm.createContext({URL,URLSearchParams,performance,console:{debug(){},table(){}},location:{search:'?user=andrew.hunter',href:'https://example.com/?user=andrew.hunter'},localStorage:{getItem(k){if(storageDisabled)throw Error('disabled');return values.get(k)},setItem(k,v){if(storageDisabled)throw Error('disabled');values.set(k,v)}},sessionStorage:{getItem(){return null},setItem(){}},document:{getElementById:el,querySelector:()=>el('pill')},history:{replaceState(){}},window:{scrollTo(){}},requestAnimationFrame(){},dateKey:()=> '2026-10-06',parseDate:d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')?new Date(d+'T12:00:00'):null,shiftDate:(d,n)=>{const t=new Date(d+'T12:00:00');t.setDate(t.getDate()+n);return t.toISOString().slice(0,10)},fetch:(url,options)=>new Promise((resolve,reject)=>requests.push({url:String(url),options,resolve:data=>resolve({ok:true,status:200,json:async()=>({ok:true,backend_version:'0.3.3',data})}),reject}))});
+ const ctx=vm.createContext({URL,URLSearchParams,performance,console:{debug(){},table(){}},location:{search:`?user=${user}`,href:`https://example.com/?user=${user}`},localStorage:{getItem(k){if(storageDisabled)throw Error('disabled');return values.get(k)},setItem(k,v){if(storageDisabled)throw Error('disabled');values.set(k,v)}},sessionStorage:{getItem(){return null},setItem(){}},document:{getElementById:el,querySelector:()=>el('pill')},history:{replaceState(){}},window:{scrollTo(){}},requestAnimationFrame(){},dateKey:()=> '2026-10-06',parseDate:d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')?new Date(d+'T12:00:00'):null,shiftDate:(d,n)=>{const t=new Date(d+'T12:00:00');t.setDate(t.getDate()+n);return t.toISOString().slice(0,10)},fetch:(url,options)=>new Promise((resolve,reject)=>requests.push({url:String(url),options,resolve:data=>resolve({ok:true,status:200,json:async()=>({ok:true,backend_version:'0.3.3',data})}),reject}))});
  vm.runInContext(source,ctx);
  const run=s=>vm.runInContext(s,ctx);
  const tick=async()=>{for(let i=0;i<12;i++)await Promise.resolve()};
@@ -54,4 +54,15 @@ test('date changes deduplicate reads and ignore out-of-order responses',async()=
  const a=h.run("loadDashboard('2026-10-04')");const b=h.run("loadDashboard('2026-10-04')");
  assert.equal(h.requests.filter(r=>r.url.includes('date=2026-10-04')).length,2); // one completed + one shared pending
  h.requests.at(-1).resolve({...dashboard,sessions:[]});await Promise.all([a,b]);
+});
+
+test('Steve and Jason can choose any lift on Tuesdays and Thursdays', () => {
+ for (const user of ['steve', 'jason']) {
+  const h = harness(undefined, false, user);
+  for (const date of ['2026-12-08', '2026-12-10']) {
+   assert.equal(h.run(`sessionsForDate('${date}').map(slot => slot.templateId).join(',')`),
+    'winter-soccer-lift-day-1,winter-soccer-lift-day-2,winter-soccer-lift-day-3');
+  }
+  assert.equal(h.run("sessionsForDate('2026-12-09').length"), 0);
+ }
 });
