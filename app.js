@@ -1,7 +1,7 @@
 import {dateKey, parseDate, shiftDate} from './workout-state.js';
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbzSdpqyiye1J69SupLr3uNe4OUv9CyDpaHzht3Qw2Gyf9a258zobes-K5wXG9bHwQCJ/exec';
-const APP_VERSION = '0.3.7';
+const APP_VERSION = '0.3.8';
 
 const DEFAULT_TEMPLATE_ID = 'andrew-ankle-rehab';
 const DAILY_SESSIONS = [
@@ -414,9 +414,81 @@ function itemImages(item) {
     .map(step => ({src: step.image_url, alt: `${item.title} illustration`}));
 }
 
+function effectiveMod(plan, itemId, week) {
+  return plan.personalWeeks[week]?.[itemId] ?? plan.personalDefaults[itemId] ??
+    plan.sharedWeeks[week]?.[itemId] ?? plan.defaults[itemId] ?? '';
+}
+
+async function setupWorkoutMods(session) {
+  const list = $('list');
+  const week = $('modsWeek');
+  const scope = $('modsScope');
+  const status = $('modsStatus');
+  const inputs = Array.from(list.querySelectorAll('.mods-input'));
+  const active = () => selectedSession?.session_id === session.session_id &&
+    !$('workout').hidden && inputs[0]?.isConnected;
+  week.value = '1';
+  scope.value = 'personalWeeks';
+  status.textContent = 'Loading mods…';
+  let plan;
+  let saving = false;
+
+  const update = () => {
+    if (!active()) return;
+    for (const input of inputs) {
+      const itemId = input.dataset.item;
+      const layered = scope.value.endsWith('Weeks') ? plan?.[scope.value]?.[week.value] : plan?.[scope.value];
+      input.value = layered?.[itemId] ?? '';
+      input.placeholder = plan ? effectiveMod(plan, itemId, week.value) : '';
+      input.disabled = !plan || saving;
+      input.closest('label').querySelector('.mods-inherited').textContent =
+        plan && !input.value && input.placeholder ? `Inherited: ${input.placeholder}` : '';
+    }
+    week.disabled = scope.disabled = !plan || saving;
+  };
+
+  week.onchange = scope.onchange = update;
+  update();
+  try {
+    plan = await apiGet('workoutMods', {user, template_id: session.template_id});
+    if (!active()) return;
+    status.textContent = '';
+    update();
+  } catch (error) {
+    if (active()) status.textContent = `Could not load mods: ${error.message}`;
+    return;
+  }
+
+  for (const input of inputs) {
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') input.blur();
+    });
+    input.addEventListener('change', async () => {
+      if (saving || !active()) return;
+      const value = input.value.trim();
+      const change = {user, template_id: session.template_id, item_id: input.dataset.item,
+        scope: scope.value, week: Number(week.value), value};
+      saving = true;
+      update();
+      input.value = value;
+      status.textContent = 'Saving mod…';
+      try {
+        plan = await apiPost('saveWorkoutMod', change);
+        if (active()) status.textContent = value ? 'Mod saved.' : 'Override removed.';
+      } catch (error) {
+        if (active()) status.textContent = `Could not save mod: ${error.message}`;
+      } finally {
+        saving = false;
+        update();
+      }
+    });
+  }
+}
+
 function renderWorkout() {
   const items = selectedSession.items || [];
-  const complete = countCompleted(selectedSession);
+  const showMods = isLiftProfile();
+  $('modsEditor').hidden = !showMods;
 
   $('dashboard').hidden = true;
   $('workout').hidden = false;
@@ -452,11 +524,17 @@ function renderWorkout() {
             ${exercise.category === 'oral hygiene' ? '<p class="source-label">Brushing guidance: <a href="https://www.mouthhealthy.org/all-topics-a-z/brushing-your-teeth" target="_blank" rel="noopener">American Dental Association</a></p>' : `<p class="source-label">${isLiftProfile() ? 'From Winter Soccer Lift' : 'From Andrew’s exercise sheet'}</p>`}
           </div>
         </details>
+        ${showMods ? `<label class="mods-field">
+          <span>Mods<span class="sr-only"> for ${esc(item.title)}</span></span>
+          <input class="mods-input" data-item="${esc(item.template_item_id)}" type="text" maxlength="200" autocomplete="off" disabled>
+          <small class="mods-inherited"></small>
+        </label>` : ''}
       </div>
     </section>`;
   }).join('');
 
-  $('list').querySelectorAll('input').forEach(input => input.addEventListener('change', async () => {
+  if (showMods) void setupWorkoutMods(selectedSession);
+  $('list').querySelectorAll('.check').forEach(input => input.addEventListener('change', async () => {
     const row = input.closest('.item');
     input.disabled = true;
     try {
@@ -517,7 +595,7 @@ async function openSession(slot) {
         renderWorkout();
         $('message').hidden = false;
         $('message').textContent = 'Showing saved exercises · Checking latest progress…';
-        $('list').querySelectorAll('input').forEach(input => input.disabled = true);
+        $('list').querySelectorAll('.check').forEach(input => input.disabled = true);
       }
       await loadDashboard(selectedDate);
       updateDashboardNotice('Up to date');
@@ -530,7 +608,7 @@ async function openSession(slot) {
     if (selectedSession.status === 'scheduled') {
       // Show exercise details while the start event is saved.
       $('backButton').disabled = true;
-      $('list').querySelectorAll('input').forEach(input => input.disabled = true);
+      $('list').querySelectorAll('.check').forEach(input => input.disabled = true);
       $('saveNotice').textContent = 'Starting session…';
       selectedSession = await apiPost('startSession', {session_id: selectedSession.session_id});
       refreshChecklist();
@@ -545,7 +623,7 @@ async function openSession(slot) {
     openingSession = false;
     $('backButton').disabled = false;
   }
-  $('list').querySelectorAll('input').forEach(input => input.disabled = false);
+  $('list').querySelectorAll('.check').forEach(input => input.disabled = false);
 }
 
 async function showDashboard() {

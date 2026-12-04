@@ -69,3 +69,16 @@ test('Steve and Jason get the default lifts and can override a specific date', (
   assert.equal(h.run("sessionsForDate('2026-12-16').length"), 0);
  }
 });
+
+
+test('Mods resolve personal week, personal default, shared week, then workout default', () => {
+ const h = harness();
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{lift:'mine'},personalWeeks:{1:{lift:'this week'}}},'lift',1)`), 'this week');
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{lift:'mine'},personalWeeks:{}},'lift',1)`), 'mine');
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{},personalWeeks:{}},'lift',1)`), 'shared');
+ assert.equal(h.run(`effectiveMod({defaults:{lift:'base'},sharedWeeks:{1:{lift:'shared'}},
+   personalDefaults:{},personalWeeks:{}},'lift',2)`), 'base');
+});

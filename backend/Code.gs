@@ -20,7 +20,7 @@
  ***************************************************************/
 const APP = {
   SOURCE: 'myFitnessPal-web',
-  VERSION: '0.3.3',
+  VERSION: '0.3.4',
   SHEETS: {
     USERS: 'Users',
     EXERCISES: 'Exercises',
@@ -84,6 +84,9 @@ function doGet(e) {
       case 'templates':
         result = apiGetTemplates_(params);
         break;
+      case 'workoutMods':
+        result = apiWorkoutMods_(params);
+        break;
       case 'template':
         result = apiGetTemplate_(params);
         break;
@@ -141,6 +144,9 @@ function doPost(e) {
     switch (action) {
       case 'startSession':
         result = apiStartSession_(body);
+        break;
+      case 'saveWorkoutMod':
+        result = apiWorkoutMods_(body, true);
         break;
       case 'checkItem':
         result = apiCheckItem_(body);
@@ -321,7 +327,7 @@ function apiGetTemplates_(params) {
   let rows = getRows_(APP.SHEETS.WORKOUT_TEMPLATES);
   rows = rows.filter(row => isTrue_(row.active));
   return {
-    templates: rows
+    templates: rows.map(({mods_json, ...row}) => row)
   };
 }
 function apiGetTemplate_(params) {
@@ -734,6 +740,76 @@ function buildSessionResponse_(session) {
     progress: buildProgress_(enrichedItems)
   };
 }
+const WEEK_ONE_DEFAULTS = {
+  "winter-soccer-lift-day-1-01": "(45,95) 125",
+  "winter-soccer-lift-day-1-02": "40",
+  "winter-soccer-lift-day-1-03": "40s",
+  "winter-soccer-lift-day-1-04": "45",
+  "winter-soccer-lift-day-1-05": "4",
+  "winter-soccer-lift-day-1-06": "25",
+  "winter-soccer-lift-day-1-07": "62",
+  "winter-soccer-lift-day-1-08": "30+deficit",
+  "winter-soccer-lift-day-2-01": "(45,135,155) 185, 185, 195",
+  "winter-soccer-lift-day-2-02": "40",
+  "winter-soccer-lift-day-2-03": "bw, 10, 15",
+  "winter-soccer-lift-day-2-04": "45",
+  "winter-soccer-lift-day-2-05": "bw, 20in",
+  "winter-soccer-lift-day-2-06": "blue",
+  "winter-soccer-lift-day-2-07": "15sec"
+};
+
+function apiWorkoutMods_(params, save) {
+  const user = resolveUser_(required_(params.user, 'user'));
+  if (!user || !['steve', 'jason'].includes(user.slug)) throw new Error('Workout mods are unavailable for this profile.');
+  const templateId = required_(params.template_id, 'template_id');
+  if (!/^winter-soccer-lift-day-[123]$/.test(templateId)) throw new Error('Unsupported workout.');
+  const sheetName = APP.SHEETS.WORKOUT_TEMPLATES;
+  const template = findOne_(sheetName, row => row.template_id === templateId);
+  if (!template) throw new Error('Workout not found.');
+  const items = findRows_(APP.SHEETS.WORKOUT_TEMPLATE_ITEMS, row => row.template_id === templateId);
+  const plan = template.mods_json ? JSON.parse(template.mods_json) : {
+    defaults: Object.fromEntries(items.map(item => [item.template_item_id, item.notes || ''])),
+    sharedWeeks: {1: Object.fromEntries(items.filter(item => WEEK_ONE_DEFAULTS[item.template_item_id])
+      .map(item => [item.template_item_id, WEEK_ONE_DEFAULTS[item.template_item_id]]))},
+    personalDefaults: {},
+    personalWeeks: {}
+  };
+  if (save) {
+    const {scope, item_id: itemId, value} = params;
+    const week = Number(params.week);
+    if (!['defaults', 'sharedWeeks', 'personalDefaults', 'personalWeeks'].includes(scope) ||
+        !items.some(item => item.template_item_id === itemId) ||
+        typeof value !== 'string' || value.length > 200 ||
+        !Number.isInteger(week) || week < 1 || week > 52) throw new Error('Invalid workout mod.');
+    const personal = scope.startsWith('personal');
+    let table = plan[scope];
+    if (personal) {
+      if (!table[user.user_id]) table[user.user_id] = {};
+      table = table[user.user_id];
+    }
+    const weekly = scope.endsWith('Weeks');
+    if (weekly && !table[week]) table[week] = {};
+    const layer = weekly ? table[week] : table;
+    if (value) layer[itemId] = value;
+    else delete layer[itemId];
+    if (weekly && !Object.keys(layer).length) delete table[week];
+    const json = JSON.stringify(plan);
+    if (json.length > 49000) throw new Error('This workout plan is too large for one spreadsheet cell.');
+    const headers = getHeaders_(sheetName);
+    const sheet = getSheet_(sheetName);
+    let column = headers.indexOf('mods_json') + 1;
+    if (!column) {
+      column = headers.length + 1;
+      if (column > sheet.getMaxColumns()) sheet.insertColumnAfter(headers.length);
+      sheet.getRange(1, column).setValue('mods_json');
+    }
+    sheet.getRange(template._row, column).setValue(json);
+  }
+  return {defaults: plan.defaults, sharedWeeks: plan.sharedWeeks,
+    personalDefaults: plan.personalDefaults[user.user_id] || {},
+    personalWeeks: plan.personalWeeks[user.user_id] || {}};
+}
+
 function buildTemplateResponse_(templateId) {
   const template = findOne_(
     APP.SHEETS.WORKOUT_TEMPLATES,
@@ -751,7 +827,7 @@ function buildTemplateResponse_(templateId) {
   );
   return {
     template_id: templateId,
-    template: template,
+    template: Object.fromEntries(Object.entries(template).filter(([key]) => key !== 'mods_json')),
     items: items.map(item => {
       const exercise = findOne_(
         APP.SHEETS.EXERCISES,
